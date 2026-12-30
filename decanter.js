@@ -38,15 +38,16 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
   const row = (y) => Math.max(0, Math.min(ROWS - 1, Math.round(y / TOP * (ROWS - 1))));
 
   /* ---------- wine ---------- */
-  const MAX = 1500, SERVING = 1000, H = 0.066, GRAVITY = 9 / 14400;
+  const MAX = 2000, SERVING = 1750, H = 0.066, GRAVITY = 9 / 14400;
   const POURING = 0, CLINGING = 1, LOOSE = 2;
   const LANES = [-0.93, -0.5, 0.04, 0.55, 0.94];
   const x = new Float32Array(MAX), y = new Float32Array(MAX), px = new Float32Array(MAX), py = new Float32Array(MAX);
   const density = new Float32Array(MAX), kind = new Uint8Array(MAX), lane = new Uint8Array(MAX), wait = new Uint8Array(MAX);
+  const fork = new Uint8Array(MAX), stray = new Float32Array(MAX), bulk = new Float32Array(MAX); // which branch, how far off it, how big
   let n = 0, poured = 0, pouring = false, clock = 0, angle = 0, spin = 0, lean = 0;
   const bottle = { x: 2.6, y: 4.2, a: 1.2, t: 0 };
   const COLS = 64, surface = new Float32Array(COLS).fill(FLOOR - 0.1);
-  let wet = 0;
+  let wet = 0, stir = 0;
 
   // world <-> decanter, which rocks about its foot
   const toLocal = (wx, wy) => { const c = Math.cos(angle), s = Math.sin(angle); return [wx * c + wy * s, -wx * s + wy * c]; };
@@ -55,7 +56,20 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
   function emit() {
     const [lx, ly] = toLocal(bottle.x + 0.01 + (Math.random() - 0.5) * 0.03, bottle.y - 0.1 + (Math.random() - 0.5) * 0.03);
     x[n] = lx; y[n] = ly; px[n] = lx + 0.0052; py[n] = ly + 0.003;
-    kind[n] = POURING; lane[n] = n % LANES.length; wait[n] = 0; n++; poured++;
+    kind[n] = POURING; lane[n] = (Math.random() * LANES.length) | 0;
+    // flow surges between branches, so each one swells, thins and breaks up
+    fork[n] = (Math.sin(clock * 2.3 + lane[n] * 1.9) + Math.random() * 2.4 - 1.2 > 0 ? 1 : 0) | (Math.sin(clock * 3.7 + lane[n] * 2.7) + Math.random() * 2.4 - 1.2 > 0 ? 2 : 0);
+    stray[n] = (Math.random() + Math.random() - 1) * 0.07; bulk[n] = Math.random() ** 2; wait[n] = 0; n++; poured++;
+  }
+
+  // Where a trickle wants to be across the glass (-1..1): each stream forks twice on the way down.
+  const ease = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+  function course(i, h) {
+    const l = lane[i], a = fork[i] & 1 ? 1 : -1, b = fork[i] & 2 ? 1 : -1, id = l * 4 + fork[i];
+    const first = 1.72 - 0.16 * ((l * 3) % 5) / 2 + 0.07 * Math.sin(clock * 0.7 + l * 2), second = first - 0.42 - 0.09 * ((id * 7) % 5);
+    const wander = 0.055 * Math.sin(h * 7.5 + id * 2.4 + clock * 0.8) + 0.03 * Math.sin(h * 17 + id * 4.1 - clock * 1.7);
+    const at = LANES[l] * 0.93 + a * 0.15 * ease((first - h) / 0.5) + b * 0.085 * ease((second - h) / 0.45) + stray[i] * (1 + ease((1.9 - h) * -4 + 1)) + wander;
+    return Math.max(-0.97, Math.min(0.97, at));
   }
 
   const cells = new Map(), pairs = [];
@@ -109,22 +123,21 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
     const e = bottle.t * bottle.t * (3 - 2 * bottle.t);
     bottle.x = 0.26 + (1 - e) * 2.1; bottle.y = 3.02 + (1 - e) * 0.9; bottle.a = 0.3 + (1 - e) * 0.75;
     if (pouring && bottle.t >= 1) {
-      if (Math.random() < 0.95) emit();
+      emit(); if (Math.random() < 0.45) emit();
       if (poured >= SERVING || n >= MAX) { pouring = false; }
     }
 
     for (let i = 0; i < n; i++) {
       if (wait[i]) { if (--wait[i] === 0) { // out of the aerator, onto the glass
-        const a = LANES[lane[i]];
-        x[i] = px[i] = a * 0.2; y[i] = 1.93 + Math.random() * 0.02; py[i] = y[i] + 0.002; px[i] -= a * 0.004; kind[i] = CLINGING;
+        const a = LANES[lane[i]] + stray[i] * 3;
+        x[i] = px[i] = a * 0.22; y[i] = 1.93 + Math.random() * 0.02; py[i] = y[i] + 0.002; px[i] -= a * 0.004; kind[i] = CLINGING;
       } continue; }
       let vx = x[i] - px[i], vy = y[i] - py[i];
       if (kind[i] === CLINGING) {
-        const l = LANES[lane[i]], wob = 0.035 * Math.sin(y[i] * 9 + lane[i] * 2 + clock * 1.1) * (1 - Math.abs(l) * 0.7);
-        const goal = l * (radius[row(y[i])] - WALL) + wob;
+        const goal = course(i, y[i]) * (radius[row(y[i])] - WALL);
         vx = vx * 0.8 + (goal - x[i]) * 0.045;
-        vy *= 0.922;
-        if (y[i] < 0.66 || y[i] < level(x[i]) + 0.1) kind[i] = LOOSE;
+        vy *= 0.900 + 0.040 * bulk[i]; // fat drops outrun thin ones
+        if (y[i] < 0.66 || y[i] < level(x[i]) + 0.1) { kind[i] = LOOSE; if (Math.random() < 0.07) { vy = 0.006 + Math.random() * 0.006; vx += (Math.random() - 0.5) * 0.012; } }
       }
       px[i] = x[i]; py[i] = y[i];
       const cap = 0.028, sp = Math.hypot(vx, vy), f = (sp > cap ? cap / sp : 1) * 0.9985;
@@ -166,6 +179,9 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
     for (let c = 0; c < COLS; c++) surface[c] += (tmp[c] - surface[c]) * rate;
     const target = Math.min(1, pool / 90);
     wet += (target - wet) * rate;
+    let falling = 0;
+    for (let i = 0; i < n; i++) if (kind[i] === CLINGING) falling++;
+    stir += (Math.min(1, falling / 60 + Math.abs(spin) * 1.5) - stir) * rate * 0.3;
   }
 
   /* ---------- shaders ---------- */
@@ -221,13 +237,13 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
       q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
       float sp = length(at.zw);
       vec2 d = sp > .0001 ? at.zw / sp : vec2(0., 1.);
-      vec2 w = at.xy + size * (d * q.y * (1. + min(1.6, sp * 150.)) + vec2(-d.y, d.x) * q.x);
+      vec2 w = at.xy + size * (d * q.y * (1. + min(2.6, sp * 260.)) + vec2(-d.y, d.x) * q.x);
       gl_Position = vec4((w * scale + mid) / res * 2. - 1., 0., 1.);
     }`, 'in vec2 q; out vec4 o; void main() { float a = max(0., 1. - dot(q, q)); o = vec4(a * a * .62); }');
 
   const glass = build(SCREEN, `
     uniform sampler2D back, wine, shape, pool;
-    uniform vec2 res, mid; uniform float scale, angle, wet; uniform vec3 bottle;
+    uniform vec2 res, mid; uniform float scale, angle, wet, stir, time; uniform vec3 bottle;
     out vec4 o;
     const float WALL = ${WALL}, FLOOR = ${FLOOR}, RIM = ${RIM};
     float px;
@@ -254,6 +270,30 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
       c += vec3(1., .75, .45) * .22 * smoothstep(.2, .95, r.y);
       return c;
     }
+    float hash(vec2 v) { return fract(sin(dot(v, vec2(127.1, 311.7))) * 43758.5453); }
+    // a rope of wine: a curved lens, dark at its rim, with light gathered on the side away from the lamp
+    vec3 rope(vec2 w, vec3 n, float f) {
+      float th = .13 + .75 * smoothstep(.35, 1.9, f);
+      vec3 c = bent(w, -n.xy * .5, .5) * exp(-th * vec3(1.25, 6.0, 5.0)) * 1.5 + vec3(.022, .0004, .0025);
+      c *= mix(.55, 1., smoothstep(.32, .60, f));
+      c += vec3(.80, .035, .035) * .42 * pow(max(0., dot(n.xy, vec2(.62, -.55))), 1.6) * smoothstep(.36, .6, f);
+      vec3 r = reflect(-normalize(vec3(-.5, .6, .75)), n);
+      c += vec3(1., .90, .84) * .60 * smoothstep(.93, .995, r.z);
+      c += vec3(1., .80, .66) * .30 * smoothstep(.955, .99, dot(n, normalize(vec3(.72, .1, .68))));
+      return c;
+    }
+    float noise(vec2 v) {
+      vec2 i = floor(v), t = fract(v); t = t * t * (3. - 2. * t);
+      return mix(mix(hash(i), hash(i + vec2(1, 0)), t.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), t.x), t.y);
+    }
+    // thickness of falling wine: the particles, pulled about and streaked by the flow
+    float film(vec2 w) {
+      float f = texture(wine, (w * scale + mid) / res).r;
+      if (f < .01) return f;
+      float a = noise(vec2(w.x * 22., w.y * 5. + time * 4.)), b = noise(vec2(w.x * 60. + 9., w.y * 8. + time * 6.));
+      f = texture(wine, ((w + vec2(a - .5, b - .5) * vec2(.014, .008)) * scale + mid) / res).r;
+      return f * (.78 + .30 * a + .18 * b);
+    }
     float inside(float d) { return clamp(d / px + .5, 0., 1.); }
 
     void main() {
@@ -272,12 +312,11 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
       float ca = cos(angle), sa = sin(angle);
       vec2 p = vec2(w.x * ca + w.y * sa, -w.x * sa + w.y * ca);
 
-      vec2 uv = gl_FragCoord.xy / res, tx = 2.5 / vec2(textureSize(wine, 0));
-      float f = texture(wine, uv).r;
-      vec2 grad = vec2(texture(wine, uv + vec2(tx.x, 0.)).r - texture(wine, uv - vec2(tx.x, 0.)).r,
-                       texture(wine, uv + vec2(0., tx.y)).r - texture(wine, uv - vec2(0., tx.y)).r);
-      vec3 ns = normalize(vec3(-grad * 1.1, .8));
-      float stream = smoothstep(.30, .46, f), thick = clamp(f * .55, .25, 1.);
+      float f = film(w), tx = max(.0065, 1.5 * px);
+      vec2 grad = vec2(0.);
+      if (f > .02) grad = vec2(film(w + vec2(tx, 0.)) - film(w - vec2(tx, 0.)), film(w + vec2(0., tx)) - film(w - vec2(0., tx)));
+      vec3 ns = normalize(vec3(-grad * 1.5, .62));
+      float stream = smoothstep(.30, .46, f);
 
       /* ----- decanter ----- */
       vec2 pr = prof(p.y);
@@ -303,30 +342,48 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
         float in_ = clamp((ri - ax) / px / sqrt(1. + pr.y * pr.y) + .5, 0., 1.) * inside(y0 - FLOOR + dip);
 
         // rivulets and splashes
-        vec3 sc = bent(w, -ns.xy * .22, 1.) * exp(-thick * vec3(.8, 5., 4.2)) * 1.3 + vec3(.20, .003, .014) * (.35 + .65 * thick);
-        sc *= .55 + .6 * ns.z;
-        float glint = pow(max(0., dot(reflect(-normalize(vec3(-.5, .6, .75)), ns), vec3(0., 0., 1.))), 22.);
-        sc += vec3(1., .85, .8) * glint * .75;
+        vec3 sc = rope(w, ns, f);
+        float wash = smoothstep(.03, .24, f) * in_;                       // the thin film wine leaves on glass
+        c = mix(c, bent(w, -ns.xy * .12, .5) * vec3(.86, .34, .34), wash * .75);
         c = mix(c, sc, stream * in_);
 
         // the pool: a lens of wine, with the ellipse of its surface seen from slightly above
         if (wet > .003) {
           float h = level(p.x), rl = prof(h).x - WALL, e = .085 * sqrt(max(0., 1. - p.x * p.x / (rl * rl))) * smoothstep(0., .5, wet);
           float chord = 2. * sqrt(max(0., ri * ri - ax * ax));
-          vec3 lens = bent(w, vec2(-p.x * 1.5, .75 - y0 * .9), 3.);
-          vec3 deep = lens * exp(-chord * vec3(1.35, 6.5, 5.6)) * 1.3;
-          float low = clamp((h - y0) / .32, 0., 1.);
-          deep += vec3(.115, .001, .009) * (.16 + .84 * pow(1. - low, 2.)) * (.35 + .65 * z);
-          deep += vec3(.60, .02, .03) * pow(1. - z, 2.) * .8;                  // thin wine at the sides glows
+          // looking through the bowl: a thick lens that flips the room, red where thin, near black where deep
+          float low = clamp((h - y0) / max(.1, h - FLOOR), 0., 1.);
+          vec3 lens = bent(w, vec2(-p.x * 1.75, 1.15 - y0 * 1.5), 1.5);
+          vec3 deep = lens * exp(-(chord + .25 * low) * vec3(1.55, 6.5, 5.4)) * (.5 + 2.2 * lens.r) * 1.9 + vec3(.012, .0002, .0018);
+          deep += vec3(.70, .022, .026) * .42 * pow(1. - z, 2.2) * (.4 + .6 * low);       // glow round the thin sides
+          float arc = y0 - FLOOR - .055 - .20 * p.x * p.x;
+          deep += vec3(.80, .030, .025) * .13 * exp(-arc * arc / .0022) * (1. - .6 * abs(p.x)); // light gathered at the bottom
+          deep += vec3(.55, .012, .016) * .10 * exp(-max(0., h - e - y0) / .035);             // and under the surface
+          // the surface: ripples spreading from where the wine lands, mirroring the room
           float slopeX = (level(p.x + .05) - level(p.x - .05)) * 10.;
-          vec3 face = vec3(.15, .003, .011) + behind(vec2(w.x * .8 + slopeX * .3, 1.7 + (y0 - h) * 7.), 3.5) * vec3(.30, .09, .09);
-          face *= .72 + .28 * smoothstep(-e, e, y0 - h);
-          face += vec3(1., .5, .4) * .18 * max(0., slopeX);
+          vec2 sp = vec2(p.x, (y0 - h) / .085 * rl), rip = vec2(0.);
+          float foam = 0.;
+          for (int i = 0; i < 3; i++) {
+            vec2 to = sp - vec2(float(i - 1) * .52 * rl, .25 - .3 * float(i == 1)); float l = length(to) + .02;
+            rip += to / l * sin(l * 38. - time * 11. + float(i) * 2.) * exp(-l * 3.2);
+            foam += exp(-l * l * 16.);
+          }
+          rip = rip * stir * .55 + .05 * vec2(sin(sp.x * 9. + time * 1.3), cos(sp.y * 7. - time));
+          vec3 sky = behind(vec2(w.x * .75 + slopeX * .25 + rip.x * .30, 1.55 + sp.y * .35 + rip.y * .35), 2.);
+          float fr = .16 + .30 * smoothstep(-.3, 1., sp.y / rl);
+          float shore = length(vec2(p.x / rl, sp.y / rl));
+          vec3 face = vec3(.050, .001, .005) + vec3(.30, .006, .012) * pow(clamp(shore, 0., 1.), 9.) + sky * fr * vec3(.62, .21, .20);
+          face += vec3(1., .72, .62) * .35 * smoothstep(.55, .95, rip.x * .8 + rip.y * .9 + slopeX * .15);
+          vec2 g = sp * vec2(20., 20.), id = floor(g);
+          float seed = hash(id + floor(time * 1.6 + hash(id) * 9.) * 3.7), rad = .18 + .26 * hash(id + 4.);
+          float bd = length(fract(g) - .5) - rad;
+          float bub = step(1. - .75 * stir * clamp(foam + .35 * smoothstep(.8, .97, shore), 0., 1.), seed);
+          face = mix(face, face * .7 + vec3(.42, .07, .08) * smoothstep(-.18, 0., bd), bub * smoothstep(.05, -.03, bd));
           float top = inside(h + e - y0), front = inside(h - e - y0), show = in_ * smoothstep(0., .25, wet);
           c = mix(c, face, top * show * (1. - stream * .75 * smoothstep(h + .02, h + .05, y0)));
           c = mix(c, deep, front * show);
           float line = exp(-pow((y0 - h + e) / .0075, 2.)) + .4 * exp(-pow((y0 - h - e) / .006, 2.));
-          c += vec3(1., .30, .26) * .30 * line * show;                     // meniscus
+          c += vec3(1., .34, .28) * .36 * line * show;                     // meniscus
         }
 
         // rubber stopper inside the neck
@@ -338,7 +395,10 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
 
         // front of the glass: reflections, dark refracted edge, bright liquid rim
         float fres = .05 + .95 * pow(k, 4.);
-        c += lights(n) * (.20 + .55 * fres);
+        float facing = smoothstep(.95, .25, abs(n.y)), fade = .55 + .45 * sin(y0 * 5. + 1.2);
+        c += vec3(1., .97, .92) * (.30 * bar(t, -.80, -.64, .018) + .10 * bar(t, -.60, -.57, .012)) * facing * fade;
+        c += vec3(1., .88, .74) * (.26 * bar(t, .80, .85, .012) + .05 * bar(t, .55, .78, .05)) * facing;
+        c += vec3(1., .9, .8) * .10 * fres;
         c *= 1. - .55 * exp(-pow((d - WALL * .95) / (WALL * .38), 2.));
         float lit = .30 + .95 * pow(abs(dot(normalize(n.xy + 1e-4), normalize(vec2(-.72, .69)))), 2.);
         c += vec3(1., .97, .93) * lit * .75 * exp(-pow((d - .006) / .007, 2.));
@@ -364,9 +424,7 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
 
       // falling wine, between the far and near lip of the funnel
       if (f > .02 && p.y > 2.2) {
-        vec3 sc = bent(w, -ns.xy * .3, 1.) * exp(-thick * vec3(.35, 4.2, 3.6)) * 1.3 + vec3(.34, .008, .02);
-        sc *= .5 + .7 * ns.z;
-        sc += vec3(1., .85, .8) * .8 * pow(max(0., dot(reflect(-normalize(vec3(-.5, .6, .75)), ns), vec3(0., 0., 1.))), 22.);
+        vec3 sc = rope(w, ns, f);
         col = mix(col, sc, stream);
       }
       col = mix(col, steel, across * inside(cut - rim - fy));
@@ -419,7 +477,7 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
   gl.bindTexture(gl.TEXTURE_2D, shapeTex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, ROWS, 1, 0, gl.RG, gl.FLOAT, both);
 
-  const empty = gl.createVertexArray(), drops = gl.createVertexArray(), dropBuf = gl.createBuffer(), dropData = new Float32Array(MAX * 5);
+  const empty = gl.createVertexArray(), drops = gl.createVertexArray(), dropBuf = gl.createBuffer(), dropData = new Float32Array(MAX * 15);
   gl.bindVertexArray(drops);
   gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf); gl.bufferData(gl.ARRAY_BUFFER, dropData.byteLength, gl.DYNAMIC_DRAW);
   for (const [loc, size, off] of [[0, 4, 0], [1, 1, 16]]) {
@@ -463,8 +521,19 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
     for (let i = 0; i < n; i++) {
       if (wait[i]) continue;
       const vx = x[i] - px[i], vy = y[i] - py[i], [wx, wy] = toWorld(x[i], y[i]);
-      dropData.set([wx, wy, vx * c - vy * s, vx * s + vy * c, kind[i] === LOOSE ? 0.040 : kind[i] === POURING ? 0.050 : 0.037 + 0.006 * Math.sin(i)], count * 5);
+      dropData.set([wx, wy, vx * c - vy * s, vx * s + vy * c, kind[i] === LOOSE ? 0.040 : kind[i] === POURING ? 0.054 : 0.017 + 0.021 * bulk[i]], count * 5);
       count++;
+      if (kind[i] !== CLINGING) continue;
+      // on the glass each drop also feeds two neighbouring threads, which keeps them fine but unbroken
+      const own = fork[i], off = stray[i], here = course(i, y[i]);
+      for (let g = 1; g < 3; g++) {
+        const h = Math.min(1.93, y[i] + 0.045 * g);
+        fork[i] = own ^ g; stray[i] = off * (g === 1 ? -0.8 : 0.5);
+        const wide = radius[row(h)] - WALL, [ax, ay] = toWorld(x[i] / (radius[row(y[i])] - WALL) * wide + (course(i, h) - here) * wide, h);
+        dropData.set([ax, ay, vx * c - vy * s, vx * s + vy * c, 0.014 + 0.017 * bulk[(i + g * 7) % n]], count * 5);
+        count++;
+      }
+      fork[i] = own; stray[i] = off;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, wineFbo);
     gl.viewport(0, 0, Math.ceil(W / 2), Math.ceil(Hh / 2));
@@ -486,7 +555,7 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
     gl.activeTexture(gl.TEXTURE0);
     const u = glass.u;
     gl.uniform1i(u.back, 0); gl.uniform1i(u.wine, 1); gl.uniform1i(u.shape, 2); gl.uniform1i(u.pool, 3);
-    gl.uniform1f(u.angle, angle); gl.uniform1f(u.wet, wet);
+    gl.uniform1f(u.angle, angle); gl.uniform1f(u.wet, wet); gl.uniform1f(u.stir, stir); gl.uniform1f(u.time, clock);
     gl.uniform3f(u.bottle, bottle.x, bottle.y, bottle.a);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -519,7 +588,7 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
   requestAnimationFrame(frame);
 
   function reset() {
-    n = poured = 0; pouring = done = false; bottle.t = wet = angle = spin = lean = 0;
+    n = poured = 0; pouring = done = false; bottle.t = wet = stir = angle = spin = lean = 0;
     bottle.x = 2.6; bottle.y = 4.2;
     surface.fill(FLOOR - 0.05); dirty = true;
   }
@@ -529,7 +598,7 @@ function createDecanter(canvas, { onPoured = () => {} } = {}) {
     pour() { reset(); active = pouring = true; },
     fill() { // straight to the end, for people who prefer less motion
       reset(); active = pouring = true; bottle.t = 1;
-      for (let i = 0; i < 2600 && !done; i++) { step(); if (i % 4 === 0) findSurface(0.3); }
+      for (let i = 0; i < 4000 && !done; i++) { step(); if (i % 4 === 0) findSurface(0.3); }
       bottle.t = 0;
     },
     set active(v) { active = v; dirty = true; },
