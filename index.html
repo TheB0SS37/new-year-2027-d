@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1a18">
+<title>Для Димы</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: #0a1a18; color: #fff6ea; overscroll-behavior: none; }
+  body { font: 17px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  [hidden] { display: none !important; }
+
+  /* the box */
+  #box { position: fixed; perspective: 1500px; filter: drop-shadow(0 22px 26px #0009); }
+  .door { position: absolute; top: 0; bottom: 0; width: 50%; transition: transform 1.7s cubic-bezier(.5, 0, .2, 1), opacity .6s 1.1s;
+    background: radial-gradient(120% 60% at 50% 20%, #7d1a2c, #4c0d1a 75%); backface-visibility: visible; }
+  .door::after { content: ""; position: absolute; inset: 14px; border: 1.5px solid #dcb465; opacity: .75; }
+  .door.l { left: 0; transform-origin: left; box-shadow: inset -1px 0 #0008, inset 2px 2px #ffffff1c; }
+  .door.r { right: 0; transform-origin: right; box-shadow: inset 1px 0 #ffffff22, inset -2px 2px #ffffff12; }
+  .door.l::after { border-right: 0; right: 0; }
+  .door.r::after { border-left: 0; left: 0; }
+  #box.open .l { transform: rotateY(-118deg); opacity: 0; }
+  #box.open .r { transform: rotateY(118deg); opacity: 0; }
+  #box.open { pointer-events: none; }
+  #box .glass { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); transition: opacity .3s, transform .4s; }
+  #box.open .glass { opacity: 0; transform: translate(-50%, -50%) scale(1.3); }
+
+  /* ribbon and tag, tied over the paper */
+  #ribbon { position: fixed; pointer-events: none; transition: transform 1.1s cubic-bezier(.5, 0, .9, .5), opacity .5s .6s; }
+  #ribbon.off { transform: translateY(70vh) rotate(9deg); opacity: 0; }
+  #ribbon svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 3px 4px #0007); }
+  #tag { position: absolute; left: 57%; top: 41%; padding: 12px 20px 12px 34px; background: #fbf1dc; color: #4c0d1a; rotate: 7deg; transform-origin: 0 50%;
+    font: italic 22px/1.2 Georgia, "Times New Roman", serif; border-radius: 16px 4px 4px 16px; box-shadow: 0 5px 12px #0006; white-space: nowrap; }
+  #tag::before { content: ""; position: absolute; left: 13px; top: 50%; width: 9px; height: 9px; margin-top: -5px; border-radius: 50%; background: #1f3a6e; box-shadow: inset 0 1px 2px #000a; }
+
+  /* liquid glass controls */
+  .glass { appearance: none; border: 0; cursor: pointer; font: inherit; font-weight: 600; color: #fff; padding: 13px 24px; border-radius: 99px; white-space: nowrap;
+    background: linear-gradient(160deg, #ffffff38, #ffffff12 45%, #ffffff26);
+    -webkit-backdrop-filter: blur(9px) saturate(1.8) brightness(1.12); backdrop-filter: blur(9px) saturate(1.8) brightness(1.12);
+    box-shadow: inset 1.5px 1.5px 1px -.5px #ffffffc0, inset -1.5px -1.5px 1px -.5px #ffffff85, inset 0 0 14px #ffffff30, 0 8px 24px #0006;
+    text-shadow: 0 1px 3px #0009; }
+  .glass:active { scale: .96; }
+  .glass:focus-visible { outline: 2px solid #f3dc9b; outline-offset: 3px; }
+
+  #hint, #after { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); text-align: center; padding: 0 16px; transition: opacity .8s; }
+  #hint { display: flex; justify-content: center; }
+  #after { pointer-events: none; }
+  #after.show button { pointer-events: auto; }
+  #after:not(.show) { opacity: 0; visibility: hidden; }
+  h1 { font: italic 400 clamp(26px, 4.6vh, 42px)/1.15 Georgia, "Times New Roman", serif; text-shadow: 0 2px 14px #000c; margin-bottom: 12px; }
+  #after .glass { padding: 10px 18px; font-size: 15px; margin: 0 4px; }
+  #sorry { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .door { transition: opacity .5s; } #box.open .door { transform: none; }
+    #ribbon { transition: opacity .3s; } #ribbon.off { transform: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" role="img" aria-label="Стеклянный декантер, в который наливают красное вино"></canvas>
+
+<div id="box">
+  <div class="door l"></div><div class="door r"></div>
+  <button class="glass" id="open" disabled>Открыть</button>
+</div>
+
+<canvas id="paper" aria-hidden="true"></canvas>
+
+<div id="ribbon">
+  <svg aria-hidden="true">
+    <defs>
+      <linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#8f1526"/><stop offset=".3" stop-color="#d8344a"/><stop offset=".6" stop-color="#b81f35"/><stop offset="1" stop-color="#7d1020"/></linearGradient>
+      <linearGradient id="h" x2="0" y2="1"><stop offset="0" stop-color="#8f1526"/><stop offset=".3" stop-color="#d8344a"/><stop offset=".6" stop-color="#b81f35"/><stop offset="1" stop-color="#7d1020"/></linearGradient>
+    </defs>
+    <svg x="50%" y="0" width="1" height="100%" overflow="visible"><rect x="-17" width="34" height="100%" fill="url(#g)"/></svg>
+    <svg x="0" y="36%" width="100%" height="1" overflow="visible"><rect y="-17" width="100%" height="34" fill="url(#h)"/></svg>
+    <svg x="50%" y="36%" width="1" height="1" overflow="visible">
+      <path d="M-6 6 L-58 92 L-36 86 L-26 106 L8 10Z M6 6 L52 98 L32 90 L18 108 L-6 10Z" fill="#a3192d"/>
+      <path d="M0 0 C-30 -62 -104 -70 -106 -22 C-107 26 -40 26 0 0Z M0 0 C30 -62 104 -70 106 -22 C107 26 40 26 0 0Z" fill="#cf2c43"/>
+      <path d="M-8 -2 C-36 -34 -82 -44 -85 -20 C-86 4 -40 10 -8 -2Z M8 -2 C36 -34 82 -44 85 -20 C86 4 40 10 8 -2Z" fill="#7d1020"/>
+      <rect x="-17" y="-16" width="34" height="32" rx="9" fill="#e0475c"/>
+    </svg>
+  </svg>
+  <div id="tag">Для Димы</div>
+</div>
+
+<div id="hint"><button class="glass" id="skip">Сорви обёртку или нажми сюда</button></div>
+
+<div id="after">
+  <h1>С Новым годом, Дима!</h1>
+  <button class="glass" id="again">Налить ещё</button><button class="glass" id="rewrap">Завернуть снова</button>
+</div>
+
+<div id="sorry" hidden><h1>С Новым годом, Дима!</h1><p>Здесь спрятан декантер для вина, но этот браузер не может его показать. Попробуй открыть в другом.</p></div>
+
+<script src="wrap.js"></script>
+<script src="decanter.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const scene = createDecanter($('scene'), { onPoured: () => $('after').classList.add('show') });
+  let paper = null, stage = 'wrapped'; // wrapped -> boxed -> opened
+
+  function layout() { // the box stands exactly around the decanter
+    if (!scene) return;
+    const v = scene.view();
+    for (const el of [$('box'), $('ribbon')]) Object.assign(el.style, {
+      left: v.x - 1.1 * v.scale + 'px', top: v.y - 2.86 * v.scale + 'px', width: 2.2 * v.scale + 'px', height: 2.95 * v.scale + 'px',
+    });
+  }
+  function wrap() {
+    stage = 'wrapped';
+    if (paper) paper.stop();
+    scene.active = false; scene.reset();
+    $('after').classList.remove('show');
+    $('box').hidden = $('paper').hidden = $('hint').hidden = false;
+    $('box').classList.remove('open'); $('ribbon').classList.remove('off');
+    $('open').disabled = true;
+    layout();
+    paper = wrapPresent($('paper'), () => $('box').getBoundingClientRect(), unwrapped, () => {
+      $('ribbon').classList.add('off'); $('hint').hidden = true;
+    });
+    if (!paper) { $('ribbon').classList.add('off'); unwrapped(); }
+  }
+  function unwrapped() {
+    stage = 'boxed';
+    $('hint').hidden = true;
+    $('open').disabled = false;
+    $('paper').style.pointerEvents = 'none'; // scraps may still be falling
+  }
+  function open() {
+    if (stage !== 'boxed') return;
+    stage = 'opened';
+    $('box').classList.add('open');
+    if (calm.matches) scene.fill(); else { scene.active = true; setTimeout(() => stage === 'opened' && scene.pour(), 1500); }
+    setTimeout(() => { if (stage === 'opened') $('box').hidden = $('paper').hidden = true; }, 2200);
+  }
+
+  if (!scene) {
+    for (const id of ['scene', 'box', 'paper', 'ribbon', 'hint', 'after']) $(id).hidden = true;
+    $('sorry').hidden = false;
+  } else {
+    $('skip').onclick = () => paper && paper.unwrap();
+    $('open').onclick = open;
+    $('again').onclick = () => { $('after').classList.remove('show'); if (calm.matches) scene.fill(); else scene.pour(); };
+    $('rewrap').onclick = () => { $('paper').style.pointerEvents = ''; wrap(); };
+    addEventListener('resize', layout);
+    $('paper').addEventListener('rewrap', () => { if (stage === 'wrapped') wrap(); });
+    layout(); wrap();
+  }
+</script>
+</body>
+</html>
