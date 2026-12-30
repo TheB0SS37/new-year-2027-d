@@ -25,7 +25,7 @@ jobs:
       - name: Collect the site
         run: |
           mkdir _site
-          cp index.html decanter.js wrap.js _site/
+          cp index.html decanter.js wrap.js favicon.svg favicon.png _site/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
